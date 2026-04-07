@@ -1,0 +1,61 @@
+# Variáveis de ambiente
+.env
+
+# Ambientes virtuais
+.venv/
+venv/
+env/
+ENV/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyd
+*.pyo
+
+# Distribuição / packaging
+*.egg-info/
+dist/
+build/
+*.egg
+MANIFEST
+
+# Testes e cobertura
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Tipagem estática
+.mypy_cache/
+.ruff_cache/
+
+# Dados locais
+data/vectordb/
+data/audio/
+data/docs/
+models/
+
+# Áudio
+*.wav
+*.mp3
+*.ogg
+*.flac
+
+# Logs
+*.log
+logs/
+
+# IDEs e editores
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Node / interface
+node_modules/
+interface/node_modules/
