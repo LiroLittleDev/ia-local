@@ -4,6 +4,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.routes import chat as chat_routes
 from app.api.routes import rag as rag_routes
 from app.api.routes import voice as voice_routes
+from app.api.routes import memory as memory_routes
+from app.api.routes import web_search as web_search_routes
+from app.api.routes import settings as settings_routes
 from app.config import settings
 from app.router import AIRouter
 from app.utils.logger import get_logger
@@ -27,6 +30,9 @@ router_instance = AIRouter()
 app.include_router(chat_routes.router, prefix="/chat", tags=["Chat"])
 app.include_router(rag_routes.router, prefix="/rag", tags=["RAG"])
 app.include_router(voice_routes.router, prefix="/voice", tags=["Voice"])
+app.include_router(memory_routes.router, prefix="/memory", tags=["Memory"])
+app.include_router(web_search_routes.router, prefix="/web", tags=["Web Search"])
+app.include_router(settings_routes.router, prefix="/settings", tags=["Settings"])
 
 
 @app.get("/health")

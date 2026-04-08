@@ -70,6 +70,7 @@ function switchConversation(id) {
     clearAttachment();
     renderConversations();
     renderMessages();
+    updatePlaceholder();
     messageInput.focus();
 }
 
@@ -77,6 +78,20 @@ function deleteConversation(id, ev) {
     if (ev) ev.stopPropagation();
     const conv = conversations.find(c => c.id === id);
     log("Conv", `Deletando conversa "${conv?.title}"`, { id });
+
+    // Auto-learn before deleting if conv has enough messages
+    if (conv && conv.messages.length >= 4) {
+        const messages = conv.messages
+            .filter(m => !m.isError)
+            .map(m => ({ role: m.role === "ai" ? "assistant" : m.role, content: m.content }));
+        fetch(`${API_BASE}/memory/learn`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ session_id: id, messages }),
+        }).catch(() => {});
+        log("Conv", "Aprendizado automático antes de deletar");
+    }
+
     conversations = conversations.filter(c => c.id !== id);
     saveConversations();
     fetch(`${API_BASE}/chat/history/${id}`, { method: "DELETE" }).catch(() => {});
@@ -96,7 +111,7 @@ function renderConversations() {
     conversations.forEach(conv => {
         const li = document.createElement("li");
         li.className = `conv-item${conv.id === activeSessionId ? " active" : ""}`;
-        const icon = conv.mode === "rag" ? "📚" : conv.mode === "voice" ? "🎙️" : "💬";
+        const icon = conv.mode === "rag" ? "📚" : conv.mode === "voice" ? "🎙️" : conv.mode === "web" ? "🌐" : "💬";
         const msgCount = conv.messages.filter(m => m.role === "user").length;
         li.innerHTML = `
             <span class="conv-item-icon">${icon}</span>
@@ -158,7 +173,7 @@ const modalProgress = document.getElementById("modalProgress");
 const modalProgressBar = document.getElementById("modalProgressBar");
 const modalStatus = document.getElementById("modalStatus");
 
-const MODE_LABELS = { chat: "Chat Geral", rag: "Especialista (RAG)", voice: "Conversa por Voz" };
+const MODE_LABELS = { chat: "Chat Geral", rag: "Especialista (RAG)", voice: "Conversa por Voz", web: "Busca na Web 🌐" };
 
 // ─── Mode Switching ───────────────────────────────
 function setMode(mode, updateConv = true) {
@@ -168,16 +183,34 @@ function setMode(mode, updateConv = true) {
     });
     headerMode.textContent = MODE_LABELS[mode];
     ragSection.style.display = mode === "rag" ? "flex" : "none";
+    updatePlaceholder();
 
     if (updateConv) {
         const conv = getActiveConv();
+        if (conv && conv.messages.length > 0 && conv.mode !== mode) {
+            // Conversa já tem mensagens → cria nova no modo selecionado (como ChatGPT)
+            log("Mode", `Conversa ativa tem mensagens, criando nova em modo "${mode}"`);
+            createNewConversation({ mode });
+            return;
+        }
         if (conv) {
             conv.mode = mode;
             saveConversations();
             renderConversations();
+            renderMessages();
         }
     }
     log("Mode", `Modo alterado para "${mode}"`);
+}
+
+function updatePlaceholder() {
+    const placeholders = {
+        chat: "Digite sua mensagem...",
+        rag: activeCollection ? `Pergunte sobre "${activeCollection}"...` : "Selecione um documento ou anexe um arquivo...",
+        voice: "Digite ou clique no 🎙️ para gravar...",
+        web: "Pesquise qualquer coisa na internet..."
+    };
+    messageInput.placeholder = placeholders[currentMode] || placeholders.chat;
 }
 
 // ─── API Status ───────────────────────────────────
@@ -217,7 +250,13 @@ function clearAttachment() {
 function openCollectionModal() {
     if (!pendingFile) return;
     modalFileName.textContent = `Arquivo: ${pendingFile.name} (${(pendingFile.size / 1024).toFixed(1)} KB)`;
-    modalCollectionName.value = pendingFile.name.replace(/\.[^.]+$/, "").replace(/[^a-zA-Z0-9_-]/g, "-").toLowerCase();
+    modalCollectionName.value = pendingFile.name
+        .replace(/\.[^.]+$/, "")
+        .replace(/[^a-zA-Z0-9_-]/g, "-")
+        .replace(/-{2,}/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .toLowerCase()
+        || "documento";
     modalStatus.textContent = "";
     modalProgress.style.display = "none";
     modalConfirm.disabled = false;
@@ -330,15 +369,27 @@ function addMessage(text, role, save = true) {
 function renderMessages() {
     messagesEl.innerHTML = "";
     const conv = getActiveConv();
+
+    // Update header based on conversation context
+    updateHeaderContext(conv);
+
     if (!conv) {
         addMessage("Olá! Sou sua IA local. Clique em 📎 para anexar um documento ou simplesmente digite sua mensagem.", "ai", false);
+        addSuggestions(["O que você pode fazer?", "Me ajude a escrever um texto", "Explique um conceito"]);
         return;
     }
     if (conv.messages.length === 0) {
         if (conv.mode === "rag" && conv.collection) {
             addMessage(`📚 Sou uma IA especializada no documento "${escapeHtml(conv.collection)}".\nPergunte qualquer coisa sobre o conteúdo indexado e eu respondo com base no arquivo!`, "ai", false);
+            addSuggestions(["Resuma o documento", "Quais são os pontos principais?", "Do que se trata este arquivo?"]);
+        } else if (conv.mode === "web") {
+            addMessage("🌐 Modo Busca na Web ativo!\nDigite qualquer pergunta e eu buscarei na internet, sintetizarei as informações e guardarei os aprendizados na memória para uso futuro.", "ai", false);
+            addSuggestions(["Últimas notícias sobre IA", "O que é computação quântica?", "Tendências de tecnologia 2026"]);
+        } else if (conv.mode === "voice") {
+            addMessage("🎙️ Modo Voz ativo!\nClique no microfone para gravar sua pergunta ou digite normalmente.", "ai", false);
         } else {
             addMessage("Olá! Sou sua IA local. Digite sua mensagem ou clique em 📎 para anexar um documento.", "ai", false);
+            addSuggestions(["O que você pode fazer?", "Me ajude a programar", "Crie uma lista de tarefas"]);
         }
         return;
     }
@@ -348,7 +399,53 @@ function renderMessages() {
         header.innerHTML = `<div class="avatar">IA</div><div class="bubble">📚 Especialista no documento: <strong>${escapeHtml(conv.collection)}</strong></div>`;
         messagesEl.appendChild(header);
     }
-    conv.messages.forEach(m => addMessage(m.content, m.role, false));
+    conv.messages.forEach(m => {
+        if (m.isError) {
+            addErrorMessage(m.content, m.originalMessage);
+        } else {
+            addMessage(m.content, m.role, false);
+        }
+    });
+}
+
+function updateHeaderContext(conv) {
+    if (!conv) {
+        headerMode.textContent = MODE_LABELS["chat"];
+        headerModel.textContent = "llama3.2";
+        return;
+    }
+    const modeIcons = { chat: "💬", rag: "📚", voice: "🎙️", web: "🌐" };
+    const icon = modeIcons[conv.mode] || "💬";
+    if (conv.mode === "rag" && conv.collection) {
+        headerMode.textContent = `${icon} ${conv.collection}`;
+        headerModel.textContent = "RAG + llama3.2";
+    } else if (conv.mode === "web") {
+        headerMode.textContent = `${icon} Busca na Web`;
+        headerModel.textContent = "Web + llama3.2";
+    } else if (conv.mode === "voice") {
+        headerMode.textContent = `${icon} Conversa por Voz`;
+        headerModel.textContent = "llama3.2";
+    } else {
+        headerMode.textContent = `${icon} ${MODE_LABELS[conv.mode] || "Chat Geral"}`;
+        headerModel.textContent = "llama3.2";
+    }
+}
+
+function addSuggestions(suggestions) {
+    const container = document.createElement("div");
+    container.className = "suggestions";
+    suggestions.forEach(text => {
+        const chip = document.createElement("button");
+        chip.className = "suggestion-chip";
+        chip.textContent = text;
+        chip.addEventListener("click", () => {
+            container.remove();
+            sendMessage(text);
+        });
+        container.appendChild(chip);
+    });
+    messagesEl.appendChild(container);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
 }
 
 function showTyping() {
@@ -371,42 +468,125 @@ async function sendMessage(text) {
     if (!activeSessionId) createNewConversation();
 
     const conv = getActiveConv();
-    addMessage(text, "user");
+
+    // If file is attached (non-RAG mode), read content and prepend to message
+    let finalText = text;
+    if (pendingFile && conv && conv.mode !== "rag") {
+        try {
+            const fileContent = await pendingFile.text();
+            const truncated = fileContent.substring(0, 8000);
+            finalText = `[Arquivo anexado: ${pendingFile.name}]\n\n${truncated}${fileContent.length > 8000 ? "\n\n...(conteúdo truncado)" : ""}\n\n---\n\n${text}`;
+            log("Send", `Arquivo "${pendingFile.name}" incluído na mensagem (${truncated.length} chars)`);
+        } catch (err) {
+            logError("Send", "Erro ao ler arquivo anexado:", err);
+        }
+        clearAttachment();
+    }
+
+    addMessage(text, "user"); // show original text to user
     messageInput.value = "";
     showTyping();
 
-    log("Send", `Enviando mensagem (mode=${conv?.mode}, collection=${conv?.collection || "none"}): "${text.substring(0, 80)}..."`);
+    log("Send", `Enviando mensagem (mode=${conv?.mode}, collection=${conv?.collection || "none"}): "${finalText.substring(0, 80)}..."`);
 
     try {
         let data;
+        let answer;
         if (conv && conv.mode === "rag" && conv.collection) {
             log("Send", `→ RAG query na coleção "${conv.collection}"`);
             const res = await fetch(`${API_BASE}/rag/query`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ question: text, collection_name: conv.collection }),
+                body: JSON.stringify({ question: finalText, collection_name: conv.collection }),
             });
+            if (!res.ok) throw new Error(`Erro HTTP ${res.status}`);
             data = await res.json();
-            log("Send", "← Resposta RAG recebida", { answer_length: data.answer?.length });
-            hideTyping();
-            addMessage(data.answer, "ai");
+            answer = data.answer || data.response || data.detail;
+            log("Send", "← Resposta RAG recebida", { answer_length: answer?.length });
+        } else if (conv && conv.mode === "web") {
+            log("Send", `→ Busca web: "${finalText.substring(0, 60)}"`);
+            const res = await fetch(`${API_BASE}/web/search`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ query: finalText, max_results: 5, save_to_memory: true }),
+            });
+            if (!res.ok) throw new Error(`Erro HTTP ${res.status}`);
+            data = await res.json();
+            answer = data.answer || data.response || data.detail;
+            log("Send", "← Resposta web recebida", { answer_length: answer?.length });
         } else {
             log("Send", `→ Chat geral (session=${activeSessionId})`);
             const res = await fetch(`${API_BASE}/chat/message`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ message: text, session_id: activeSessionId }),
+                body: JSON.stringify({ message: finalText, session_id: activeSessionId }),
             });
+            if (!res.ok) throw new Error(`Erro HTTP ${res.status}`);
             data = await res.json();
-            log("Send", "← Resposta chat recebida", { response_length: data.response?.length });
-            hideTyping();
-            addMessage(data.response, "ai");
+            answer = data.response || data.answer || data.detail;
+            log("Send", "← Resposta chat recebida", { response_length: answer?.length });
+        }
+
+        hideTyping();
+
+        // Detect error responses from the API
+        if (!answer || answer.startsWith("Erro") || answer.includes("Não foi possível")) {
+            addErrorMessage(answer || "Resposta vazia da API", text);
+        } else {
+            addMessage(answer, "ai");
         }
     } catch (err) {
         hideTyping();
         logError("Send", "Erro ao enviar mensagem:", err);
-        addMessage(`Erro ao conectar com a API: ${err.message}`, "ai");
+        addErrorMessage(`Erro ao conectar com a API: ${err.message}`, text);
     }
+}
+
+function addErrorMessage(errorText, originalMessage) {
+    const conv = getActiveConv();
+    if (conv) {
+        conv.messages.push({ role: "ai", content: errorText, isError: true, originalMessage });
+        saveConversations();
+    }
+
+    const msg = document.createElement("div");
+    msg.className = "message ai error-message";
+    const avatar = document.createElement("div");
+    avatar.className = "avatar error-avatar";
+    avatar.textContent = "⚠️";
+    const bubble = document.createElement("div");
+    bubble.className = "bubble error-bubble";
+    bubble.innerHTML = `
+        <span>${escapeHtml(errorText)}</span>
+        <button class="retry-btn" title="Reenviar mensagem">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M1 4v6h6"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>
+            </svg>
+            Reenviar
+        </button>
+    `;
+    bubble.querySelector(".retry-btn").addEventListener("click", () => {
+        // Remove erro e mensagem do user do array
+        if (conv) {
+            // Remove last error and its user message
+            const errIdx = conv.messages.findIndex(m => m.isError && m.originalMessage === originalMessage);
+            if (errIdx > -1) conv.messages.splice(errIdx, 1);
+            const userIdx = conv.messages.length - 1;
+            if (userIdx >= 0 && conv.messages[userIdx]?.role === "user") {
+                conv.messages.splice(userIdx, 1);
+            }
+            saveConversations();
+        }
+        msg.remove();
+        // Remove the user message bubble too
+        const lastUserBubble = messagesEl.querySelector(".message.user:last-of-type");
+        if (lastUserBubble) lastUserBubble.remove();
+        sendMessage(originalMessage);
+    });
+    msg.appendChild(avatar);
+    msg.appendChild(bubble);
+    messagesEl.appendChild(msg);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
 }
 
 // ─── Collections ──────────────────────────────────
@@ -424,6 +604,7 @@ async function loadCollections() {
                 activeCollection = name;
                 document.querySelectorAll(".collections-list li").forEach(el => el.classList.remove("active"));
                 li.classList.add("active");
+                updatePlaceholder();
 
                 // Switch to existing RAG conversation or create one
                 const existing = conversations.find(c => c.mode === "rag" && c.collection === name);
@@ -544,12 +725,16 @@ attachBtn.addEventListener("click", () => {
     fileUpload.click();
 });
 
-// File selected → show attachment + open modal
+// File selected → behavior depends on mode
 fileUpload.addEventListener("change", (e) => {
     const file = e.target.files[0];
     if (file) {
         showAttachment(file);
-        openCollectionModal();
+        if (currentMode === "rag") {
+            // RAG mode: open collection modal for indexing
+            openCollectionModal();
+        }
+        // Other modes: file stays attached, content will be sent with next message
     }
 });
 
@@ -584,6 +769,7 @@ collectionModal.addEventListener("click", (e) => {
 log("Init", "Inicializando aplicação...");
 checkApiStatus();
 loadCollections();
+loadMemoryStats();
 
 // Restore or create first conversation
 const savedSession = localStorage.getItem("ia_active_session");
@@ -597,3 +783,455 @@ if (conversations.length === 0) {
 
 messageInput.focus();
 log("Init", "Aplicação inicializada com sucesso");
+
+// ─── Memory System ────────────────────────────────
+const memoryDetailBtn = document.getElementById("memoryDetailBtn");
+const memoryModal = document.getElementById("memoryModal");
+const memModalClose = document.getElementById("memModalClose");
+const memForceLearn = document.getElementById("memForceLearn");
+const memTabContent = document.getElementById("memTabContent");
+
+let currentMemTab = "facts";
+
+async function loadMemoryStats() {
+    try {
+        const res = await fetch(`${API_BASE}/memory/stats`, { signal: AbortSignal.timeout(3000) });
+        if (!res.ok) return;
+        const data = await res.json();
+        document.getElementById("memFactCount").textContent = `💡 ${data.total_facts || 0}`;
+        document.getElementById("memSummaryCount").textContent = `📝 ${data.total_summaries || 0}`;
+        document.getElementById("memTopicCount").textContent = `🏷️ ${data.total_topics || 0}`;
+        log("Memory", "Stats carregados", data);
+    } catch (_) { /* API offline */ }
+}
+
+// Atualizar stats periodicamente
+setInterval(loadMemoryStats, 30000);
+
+function openMemoryModal() {
+    memoryModal.style.display = "flex";
+    loadMemTabContent("facts");
+    log("Memory", "Modal de memória aberto");
+}
+
+function closeMemoryModal() {
+    memoryModal.style.display = "none";
+}
+
+async function loadMemTabContent(tab) {
+    currentMemTab = tab;
+    document.querySelectorAll(".mem-tab").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
+    memTabContent.innerHTML = '<p class="memory-loading">Carregando...</p>';
+
+    try {
+        if (tab === "facts") {
+            const res = await fetch(`${API_BASE}/memory/facts`);
+            const data = await res.json();
+            if (!data.facts || data.facts.length === 0) {
+                memTabContent.innerHTML = '<p class="mem-empty">Nenhum fato aprendido ainda. Continue conversando!</p>';
+                return;
+            }
+            memTabContent.innerHTML = data.facts.map(f => `
+                <div class="mem-fact-item">
+                    <span class="mem-fact-content">${escapeHtml(f.content)}</span>
+                    <span class="mem-fact-category">${escapeHtml(f.category)}</span>
+                    <button class="mem-fact-delete" onclick="deleteMemFact('${f.id}')" title="Remover">✕</button>
+                </div>
+            `).join("");
+        } else if (tab === "profile") {
+            const res = await fetch(`${API_BASE}/memory/profile`);
+            const data = await res.json();
+            memTabContent.innerHTML = `
+                <div class="mem-profile-field">
+                    <div class="mem-profile-label">Nome</div>
+                    <div class="mem-profile-value">${data.name || "Não identificado"}</div>
+                </div>
+                <div class="mem-profile-field">
+                    <div class="mem-profile-label">Idioma</div>
+                    <div class="mem-profile-value">${data.language || "pt-br"}</div>
+                </div>
+                <div class="mem-profile-field">
+                    <div class="mem-profile-label">Interesses</div>
+                    <div class="mem-profile-value">${(data.interests || []).join(", ") || "Nenhum identificado"}</div>
+                </div>
+                <div class="mem-profile-field">
+                    <div class="mem-profile-label">Preferências</div>
+                    <div class="mem-profile-value">${Object.entries(data.preferences || {}).map(([k,v]) => `${k}: ${v}`).join(", ") || "Nenhuma identificada"}</div>
+                </div>
+            `;
+        } else if (tab === "topics") {
+            const res = await fetch(`${API_BASE}/memory/topics?limit=20`);
+            const data = await res.json();
+            if (!data.topics || data.topics.length === 0) {
+                memTabContent.innerHTML = '<p class="mem-empty">Nenhum tópico rastreado ainda.</p>';
+                return;
+            }
+            const maxCount = Math.max(...data.topics.map(t => t.count));
+            memTabContent.innerHTML = data.topics.map(t => `
+                <div class="mem-topic-item">
+                    <span>${escapeHtml(t.topic)}</span>
+                    <span style="color:var(--muted)">${t.count}×</span>
+                </div>
+                <div class="mem-topic-bar" style="width:${(t.count/maxCount*100).toFixed(0)}%"></div>
+            `).join("");
+        } else if (tab === "summaries") {
+            const res = await fetch(`${API_BASE}/memory/summaries?limit=20`);
+            const data = await res.json();
+            if (!data.summaries || data.summaries.length === 0) {
+                memTabContent.innerHTML = '<p class="mem-empty">Nenhum resumo de conversa ainda.</p>';
+                return;
+            }
+            memTabContent.innerHTML = data.summaries.reverse().map(s => `
+                <div class="mem-summary-item">
+                    <div class="mem-summary-date">${new Date(s.created_at).toLocaleString("pt-BR")}</div>
+                    <div class="mem-summary-text">${escapeHtml(s.summary)}</div>
+                    <div class="mem-summary-topics">${(s.topics || []).map(t => `<span class="mem-summary-tag">${escapeHtml(t)}</span>`).join("")}</div>
+                </div>
+            `).join("");
+        }
+    } catch (err) {
+        memTabContent.innerHTML = `<p class="mem-empty">Erro ao carregar: ${err.message}</p>`;
+        logError("Memory", "Erro ao carregar tab", err);
+    }
+}
+
+async function deleteMemFact(factId) {
+    try {
+        await fetch(`${API_BASE}/memory/facts/${factId}`, { method: "DELETE" });
+        loadMemTabContent("facts");
+        loadMemoryStats();
+        log("Memory", `Fato deletado: ${factId}`);
+    } catch (err) {
+        logError("Memory", "Erro ao deletar fato:", err);
+    }
+}
+
+async function forceLearnNow() {
+    if (!activeSessionId) return;
+    const conv = getActiveConv();
+    if (!conv || conv.messages.length < 2) {
+        showToast("Conversa muito curta para aprender", "error");
+        return;
+    }
+    memForceLearn.disabled = true;
+    memForceLearn.textContent = "⏳ Aprendendo...";
+    try {
+        // Send messages directly so all modes (chat, rag, web) can learn
+        const messages = conv.messages
+            .filter(m => !m.isError)
+            .map(m => ({ role: m.role === "ai" ? "assistant" : m.role, content: m.content }));
+        const res = await fetch(`${API_BASE}/memory/learn`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ session_id: activeSessionId, messages }),
+        });
+        const data = await res.json();
+        log("Memory", "Aprendizado forçado:", data);
+        if (data.status === "ok") {
+            const facts = data.learned?.facts || 0;
+            const profile = data.learned?.profile_updates || 0;
+            showToast(`IA aprendeu! ${facts} fatos, ${profile} atualizações de perfil`, "success");
+        } else {
+            showToast(data.reason || "Nada novo para aprender", "error");
+        }
+        loadMemoryStats();
+        loadMemTabContent(currentMemTab);
+    } catch (err) {
+        logError("Memory", "Erro no aprendizado forçado:", err);
+        showToast("Erro ao aprender: " + err.message, "error");
+    } finally {
+        memForceLearn.disabled = false;
+        memForceLearn.textContent = "⚡ Aprender agora";
+    }
+}
+
+// Memory event listeners
+memoryDetailBtn.addEventListener("click", openMemoryModal);
+memModalClose.addEventListener("click", closeMemoryModal);
+memForceLearn.addEventListener("click", forceLearnNow);
+memoryModal.addEventListener("click", (e) => { if (e.target === memoryModal) closeMemoryModal(); });
+document.querySelectorAll(".mem-tab").forEach(btn => {
+    btn.addEventListener("click", () => loadMemTabContent(btn.dataset.tab));
+});
+
+// ─── Settings System ──────────────────────────────
+const settingsBtn = document.getElementById("settingsBtn");
+const settingsModal = document.getElementById("settingsModal");
+const settingsClose = document.getElementById("settingsClose");
+const settingsSave = document.getElementById("settingsSave");
+const settingsStatus = document.getElementById("settingsStatus");
+
+async function openSettingsModal() {
+    settingsModal.style.display = "flex";
+    settingsStatus.textContent = "";
+    try {
+        const res = await fetch(`${API_BASE}/settings/`);
+        const data = await res.json();
+        document.getElementById("settLlmModel").value = data.llm_model || "";
+        document.getElementById("settEmbedModel").value = data.embed_model || "";
+        document.getElementById("settChunkSize").value = data.chunk_size || 800;
+        document.getElementById("settChunkOverlap").value = data.chunk_overlap || 100;
+        document.getElementById("settRetrieverK").value = data.retriever_k || 4;
+        document.getElementById("settMemEnabled").checked = data.memory_enabled;
+        document.getElementById("settMemAutoLearn").checked = data.memory_auto_learn;
+        document.getElementById("settMemInterval").value = data.memory_learn_interval || 5;
+        document.getElementById("settMemMaxCtx").value = data.memory_max_context || 10;
+        document.getElementById("settWhisperLang").value = data.whisper_language || "pt";
+        document.getElementById("settTtsRate").value = data.tts_rate || 160;
+        log("Settings", "Configurações carregadas", data);
+    } catch (err) {
+        settingsStatus.textContent = "❌ Erro ao carregar configurações";
+        settingsStatus.style.color = "var(--red)";
+        logError("Settings", "Erro ao carregar:", err);
+    }
+}
+
+async function saveSettings() {
+    settingsSave.disabled = true;
+    settingsStatus.textContent = "Salvando...";
+    settingsStatus.style.color = "var(--muted)";
+    try {
+        const body = {
+            llm_model: document.getElementById("settLlmModel").value.trim() || undefined,
+            embed_model: document.getElementById("settEmbedModel").value.trim() || undefined,
+            chunk_size: parseInt(document.getElementById("settChunkSize").value) || undefined,
+            chunk_overlap: parseInt(document.getElementById("settChunkOverlap").value) || undefined,
+            retriever_k: parseInt(document.getElementById("settRetrieverK").value) || undefined,
+            memory_enabled: document.getElementById("settMemEnabled").checked,
+            memory_auto_learn: document.getElementById("settMemAutoLearn").checked,
+            memory_learn_interval: parseInt(document.getElementById("settMemInterval").value) || undefined,
+            memory_max_context: parseInt(document.getElementById("settMemMaxCtx").value) || undefined,
+            whisper_language: document.getElementById("settWhisperLang").value.trim() || undefined,
+            tts_rate: parseInt(document.getElementById("settTtsRate").value) || undefined,
+        };
+        // Remove undefined values
+        Object.keys(body).forEach(k => body[k] === undefined && delete body[k]);
+
+        const res = await fetch(`${API_BASE}/settings/`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+        });
+        const data = await res.json();
+        if (data.status === "ok") {
+            settingsStatus.textContent = `✅ ${data.updated.length} configurações salvas!`;
+            settingsStatus.style.color = "var(--green)";
+            // Update header model display
+            const newModel = document.getElementById("settLlmModel").value.trim();
+            if (newModel) headerModel.textContent = newModel;
+            log("Settings", "Configurações salvas", data);
+            showToast("Configurações salvas!", "success");
+        } else {
+            settingsStatus.textContent = "❌ Erro ao salvar";
+            settingsStatus.style.color = "var(--red)";
+        }
+    } catch (err) {
+        settingsStatus.textContent = `❌ ${err.message}`;
+        settingsStatus.style.color = "var(--red)";
+        logError("Settings", "Erro ao salvar:", err);
+    } finally {
+        settingsSave.disabled = false;
+    }
+}
+
+settingsBtn.addEventListener("click", openSettingsModal);
+settingsClose.addEventListener("click", () => { settingsModal.style.display = "none"; });
+settingsSave.addEventListener("click", saveSettings);
+settingsModal.addEventListener("click", (e) => { if (e.target === settingsModal) settingsModal.style.display = "none"; });
+
+// ─── Deep Research System ─────────────────────────
+const researchBtn = document.getElementById("researchBtn");
+let activeResearchId = null;
+let activeEventSource = null;
+
+function startDeepResearch() {
+    const topic = messageInput.value.trim();
+    if (!topic) {
+        showToast("Digite um tema para pesquisar", "error");
+        return;
+    }
+    if (!activeSessionId) createNewConversation({ mode: "web" });
+    if (currentMode !== "web") setMode("web", true);
+
+    addMessage(topic, "user");
+    messageInput.value = "";
+
+    // Create research container
+    const container = document.createElement("div");
+    container.className = "message ai research-container";
+    container.id = "researchLive";
+    container.innerHTML = `
+        <div class="avatar">🔬</div>
+        <div class="bubble research-bubble">
+            <div class="research-header">
+                <span class="research-title">🔬 Pesquisa Profunda</span>
+                <button class="research-stop-btn" id="researchStopBtn">⏹ Parar</button>
+            </div>
+            <div class="research-status" id="researchStatus">Iniciando pesquisa sobre "${escapeHtml(topic)}"...</div>
+            <div class="research-progress" id="researchProgress"></div>
+            <div class="research-facts" id="researchFacts"></div>
+            <div class="research-summary" id="researchSummary" style="display:none;"></div>
+        </div>
+    `;
+    messagesEl.appendChild(container);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+
+    // Disable controls during research
+    researchBtn.disabled = true;
+    sendBtn.disabled = true;
+    researchBtn.classList.add("active-research");
+
+    // Start SSE
+    const params = new URLSearchParams({ topic, max_rounds: 10 });
+    // Use fetch with POST for SSE since EventSource only supports GET
+    fetch(`${API_BASE}/web/research`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topic, max_rounds: 10 }),
+    }).then(response => {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        function processStream() {
+            reader.read().then(({ done, value }) => {
+                if (done) {
+                    onResearchEnd();
+                    return;
+                }
+                buffer += decoder.decode(value, { stream: true });
+                const lines = buffer.split("\n");
+                buffer = lines.pop(); // keep incomplete line
+
+                let currentEvent = "";
+                for (const line of lines) {
+                    if (line.startsWith("event: ")) {
+                        currentEvent = line.substring(7).trim();
+                    } else if (line.startsWith("data: ")) {
+                        const dataStr = line.substring(6);
+                        try {
+                            const data = JSON.parse(dataStr);
+                            handleResearchEvent(currentEvent, data);
+                        } catch (_) {}
+                    }
+                }
+                processStream();
+            }).catch(err => {
+                logError("Research", "Stream error:", err);
+                onResearchEnd();
+            });
+        }
+        // Get research ID from header
+        activeResearchId = response.headers.get("X-Research-Id");
+        document.getElementById("researchStopBtn").addEventListener("click", stopDeepResearch);
+        processStream();
+    }).catch(err => {
+        logError("Research", "Fetch error:", err);
+        onResearchEnd();
+    });
+
+    log("Research", `Pesquisa profunda iniciada: "${topic}"`);
+}
+
+function handleResearchEvent(event, data) {
+    const statusEl = document.getElementById("researchStatus");
+    const progressEl = document.getElementById("researchProgress");
+    const factsEl = document.getElementById("researchFacts");
+    const summaryEl = document.getElementById("researchSummary");
+
+    switch (event) {
+        case "status":
+            if (statusEl) statusEl.textContent = data.message;
+            break;
+
+        case "queries":
+            if (statusEl) statusEl.textContent = `${data.total} sub-perguntas geradas. Iniciando buscas...`;
+            break;
+
+        case "searching":
+            if (statusEl) statusEl.innerHTML = `🔍 Rodada ${data.round}/${data.total}: <em>${escapeHtml(data.query)}</em>`;
+            if (progressEl) {
+                const pct = Math.round((data.round / data.total) * 100);
+                progressEl.innerHTML = `<div class="research-bar"><div class="research-bar-fill" style="width:${pct}%"></div></div>`;
+            }
+            break;
+
+        case "found":
+            if (statusEl) statusEl.innerHTML = `📄 ${data.count} resultados encontrados para "${escapeHtml(data.query)}"`;
+            break;
+
+        case "no_results":
+            if (statusEl) statusEl.innerHTML = `⚠️ Sem resultados para "${escapeHtml(data.query)}"`;
+            break;
+
+        case "learned":
+            if (factsEl) {
+                data.facts.forEach(fact => {
+                    const el = document.createElement("div");
+                    el.className = "research-fact-item";
+                    el.innerHTML = `<span class="research-fact-icon">💡</span><span>${escapeHtml(fact)}</span>`;
+                    factsEl.appendChild(el);
+                });
+                // Update counter
+                if (statusEl) {
+                    statusEl.innerHTML += ` — <strong>${data.total_facts} fatos aprendidos</strong>`;
+                }
+            }
+            messagesEl.scrollTop = messagesEl.scrollHeight;
+            break;
+
+        case "summary":
+            if (summaryEl) {
+                summaryEl.style.display = "block";
+                summaryEl.innerHTML = `<div class="research-summary-title">📋 Resumo da Pesquisa</div><div class="research-summary-text">${data.summary.replace(/\n/g, "<br>")}</div>`;
+            }
+            // Save to conversation
+            const conv = getActiveConv();
+            if (conv) {
+                conv.messages.push({ role: "ai", content: `🔬 Pesquisa Profunda concluída!\n\n${data.summary}` });
+                saveConversations();
+            }
+            break;
+
+        case "stopped":
+            if (statusEl) statusEl.textContent = `⏹ ${data.message}`;
+            break;
+
+        case "error":
+            if (statusEl) statusEl.innerHTML = `❌ ${escapeHtml(data.message)}`;
+            logError("Research", "Erro do servidor:", data.message);
+            break;
+
+        case "done":
+            if (statusEl) statusEl.innerHTML = `✅ Pesquisa concluída! ${data.total_facts} fatos aprendidos em ${data.rounds} rodadas.`;
+            if (progressEl) {
+                progressEl.innerHTML = `<div class="research-bar"><div class="research-bar-fill" style="width:100%"></div></div>`;
+            }
+            break;
+    }
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+}
+
+function stopDeepResearch() {
+    if (activeResearchId) {
+        fetch(`${API_BASE}/web/research/stop/${activeResearchId}`, { method: "POST" })
+            .catch(() => {});
+        log("Research", `Parando pesquisa ${activeResearchId}`);
+    }
+}
+
+function onResearchEnd() {
+    activeResearchId = null;
+    researchBtn.disabled = false;
+    sendBtn.disabled = false;
+    researchBtn.classList.remove("active-research");
+    loadMemoryStats();
+    const stopBtn = document.getElementById("researchStopBtn");
+    if (stopBtn) {
+        stopBtn.textContent = "✅ Finalizada";
+        stopBtn.disabled = true;
+    }
+    log("Research", "Pesquisa profunda finalizada");
+}
+
+researchBtn.addEventListener("click", startDeepResearch);

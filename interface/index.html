@@ -44,12 +44,24 @@
                 <button class="mode-btn active" data-mode="chat">💬 Chat</button>
                 <button class="mode-btn" data-mode="rag">📚 RAG</button>
                 <button class="mode-btn" data-mode="voice">🎙️ Voz</button>
+                <button class="mode-btn" data-mode="web">🌐 Web</button>
             </div>
         </div>
 
         <div class="sidebar-section rag-section" id="ragSection" style="display:none;">
             <label class="section-label">Coleções RAG</label>
             <ul class="collections-list" id="collectionsList"></ul>
+        </div>
+
+        <!-- Memória / Aprendizado -->
+        <div class="sidebar-section memory-section">
+            <label class="section-label">🧠 Memória</label>
+            <div class="memory-stats" id="memoryStats">
+                <span class="memory-stat" id="memFactCount" title="Fatos aprendidos">💡 0</span>
+                <span class="memory-stat" id="memSummaryCount" title="Conversas lembradas">📝 0</span>
+                <span class="memory-stat" id="memTopicCount" title="Tópicos rastreados">🏷️ 0</span>
+            </div>
+            <button class="memory-btn" id="memoryDetailBtn" title="Ver memória completa">Ver detalhes</button>
         </div>
 
         <!-- Histórico de Conversas -->
@@ -67,7 +79,14 @@
     <main class="main">
         <header class="main-header">
             <span class="header-mode" id="headerMode">Chat Geral</span>
-            <span class="header-model" id="headerModel">llama3.2</span>
+            <div class="header-right">
+                <span class="header-model" id="headerModel">llama3.2</span>
+                <button class="settings-btn" id="settingsBtn" title="Configurações">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+                    </svg>
+                </button>
+            </div>
         </header>
 
         <div class="messages" id="messages"></div>
@@ -90,6 +109,12 @@
                 <button class="mic-btn" id="micBtn" title="Gravar áudio">
                     <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
                         <path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.93V21h2v-3.07A7 7 0 0 0 19 11h-2z"/>
+                    </svg>
+                </button>
+                <button class="research-btn" id="researchBtn" title="Pesquisa profunda — a IA pesquisa continuamente e aprende">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                        <line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/>
                     </svg>
                 </button>
                 <button class="send-btn" id="sendBtn" title="Enviar">
@@ -115,6 +140,95 @@
                     <div class="upload-progress-bar" id="modalProgressBar"></div>
                 </div>
                 <div class="modal-status" id="modalStatus"></div>
+            </div>
+        </div>
+
+        <!-- Modal de Memória -->
+        <div class="modal-overlay" id="memoryModal" style="display:none;">
+            <div class="modal-content modal-memory">
+                <h3>🧠 Memória da IA</h3>
+                <div class="memory-tabs">
+                    <button class="mem-tab active" data-tab="facts">💡 Fatos</button>
+                    <button class="mem-tab" data-tab="profile">👤 Perfil</button>
+                    <button class="mem-tab" data-tab="topics">🏷️ Tópicos</button>
+                    <button class="mem-tab" data-tab="summaries">📝 Resumos</button>
+                </div>
+                <div class="memory-tab-content" id="memTabContent">
+                    <p class="memory-loading">Carregando...</p>
+                </div>
+                <div class="modal-actions">
+                    <button class="modal-btn cancel" id="memModalClose">Fechar</button>
+                    <button class="modal-btn confirm" id="memForceLearn">⚡ Aprender agora</button>
+                </div>
+            </div>
+        </div>
+        <!-- Modal de Configurações -->
+        <div class="modal-overlay" id="settingsModal" style="display:none;">
+            <div class="modal-content modal-settings">
+                <h3>⚙️ Configurações da IA</h3>
+                <div class="settings-sections">
+                    <div class="settings-group">
+                        <label class="settings-group-label">🤖 Modelo</label>
+                        <div class="setting-item">
+                            <label>Modelo LLM</label>
+                            <input type="text" id="settLlmModel" class="setting-input" placeholder="llama3.2">
+                        </div>
+                        <div class="setting-item">
+                            <label>Modelo de Embeddings</label>
+                            <input type="text" id="settEmbedModel" class="setting-input" placeholder="nomic-embed-text">
+                        </div>
+                    </div>
+                    <div class="settings-group">
+                        <label class="settings-group-label">🧠 Memória e Aprendizado</label>
+                        <div class="setting-item">
+                            <label>Memória ativada</label>
+                            <input type="checkbox" id="settMemEnabled" class="setting-toggle">
+                        </div>
+                        <div class="setting-item">
+                            <label>Aprendizado automático</label>
+                            <input type="checkbox" id="settMemAutoLearn" class="setting-toggle">
+                        </div>
+                        <div class="setting-item">
+                            <label>Aprender a cada N mensagens</label>
+                            <input type="number" id="settMemInterval" class="setting-input" min="1" max="50">
+                        </div>
+                        <div class="setting-item">
+                            <label>Máx. fatos no contexto</label>
+                            <input type="number" id="settMemMaxCtx" class="setting-input" min="1" max="50">
+                        </div>
+                    </div>
+                    <div class="settings-group">
+                        <label class="settings-group-label">📚 RAG (Documentos)</label>
+                        <div class="setting-item">
+                            <label>Tamanho do chunk</label>
+                            <input type="number" id="settChunkSize" class="setting-input" min="100" max="4000">
+                        </div>
+                        <div class="setting-item">
+                            <label>Overlap do chunk</label>
+                            <input type="number" id="settChunkOverlap" class="setting-input" min="0" max="500">
+                        </div>
+                        <div class="setting-item">
+                            <label>Docs recuperados (k)</label>
+                            <input type="number" id="settRetrieverK" class="setting-input" min="1" max="20">
+                        </div>
+                    </div>
+                    <div class="settings-group">
+                        <label class="settings-group-label">🎙️ Voz</label>
+                        <div class="setting-item">
+                            <label>Idioma do Whisper</label>
+                            <input type="text" id="settWhisperLang" class="setting-input" placeholder="pt">
+                        </div>
+                        <div class="setting-item">
+                            <label>Velocidade TTS</label>
+                            <input type="number" id="settTtsRate" class="setting-input" min="80" max="300">
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-actions">
+                    <button class="modal-btn cancel" id="settingsClose">Cancelar</button>
+                    <button class="modal-btn confirm" id="settingsSave">💾 Salvar</button>
+                </div>
+                <div class="settings-status" id="settingsStatus"></div>
             </div>
         </div>
     </main>

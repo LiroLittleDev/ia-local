@@ -9,21 +9,19 @@ from app.utils.text_splitter import split_documents
 logger = get_logger(__name__)
 
 RAG_PROMPT_TEMPLATE = (
-    "Você é um assistente especializado em análise de documentos e sua função é responder perguntas "
-    "com base exclusivamente no conteúdo do arquivo anexado. "
-    "Ao receber uma pergunta, leia e interprete o documento na íntegra, localize as seções mais "
-    "relevantes para o tema perguntado, cite trechos literais do texto que embasam sua resposta "
-    "(sempre entre aspas) e indique a localização aproximada no documento, como a seção, parágrafo "
-    "ou página. Se houver informações complementares no documento que também possam ajudar o usuário, "
-    "inclua-as na resposta. Responda APENAS com base no documento fornecido, sem inventar ou inferir "
-    "informações além do que está escrito. Caso o assunto não esteja no documento, informe "
-    "explicitamente: \"Esse assunto não foi encontrado no documento\". "
-    "Estruture sua resposta sempre assim:\n"
-    "Resposta direta: [resposta objetiva]\n"
-    "Trechos relevantes: \"trecho 1\" / \"trecho 2\"\n"
-    "Localização: [onde no documento]\n"
-    "Contexto adicional: [se houver informação complementar no doc]\n\n"
-    "Contexto:\n{context}\n\n"
+    "Você é um assistente inteligente especializado em análise e interpretação de documentos. "
+    "Seu objetivo é responder perguntas com base no conteúdo fornecido, usando raciocínio e inferência "
+    "quando necessário — não apenas busca literal de palavras.\n\n"
+    "INSTRUÇÕES:\n"
+    "1. Leia e interprete o contexto extraído do documento\n"
+    "2. Responda a pergunta de forma direta e útil\n"
+    "3. Use inferência e síntese: se a resposta puder ser deduzida a partir das informações presentes, "
+    "faça isso (ex: um currículo com experiência em Python implica vagas de desenvolvimento)\n"
+    "4. Cite trechos do documento que embasam sua resposta, quando relevante\n"
+    "5. Se as informações do documento forem insuficientes MESMO para inferência, diga o que foi "
+    "encontrado e sugira o que o usuário pode buscar\n"
+    "6. NUNCA diga que o assunto não existe no documento se ele puder ser deduzido do conteúdo\n\n"
+    "Contexto do documento:\n{context}\n\n"
     "Pergunta: {question}\n\n"
     "Resposta:"
 )
@@ -38,7 +36,18 @@ class RAGModule(BaseModule):
     def name(self) -> str:
         return "rag"
 
+    def _sanitize_collection_name(self, name: str) -> str:
+        """Sanitiza o nome da coleção para o ChromaDB."""
+        import re
+        name = re.sub(r"[^a-zA-Z0-9._-]", "-", name)
+        name = re.sub(r"-{2,}", "-", name)
+        name = name.strip("-._")
+        if len(name) < 3:
+            name = name + "_col"
+        return name[:512]
+
     def indexar(self, file_path: str, collection_name: str) -> dict:
+        collection_name = self._sanitize_collection_name(collection_name)
         try:
             file_type = detect_file_type(file_path)
             if file_type == "pdf":
@@ -66,6 +75,7 @@ class RAGModule(BaseModule):
 
     def processar(self, entrada: str, **kwargs) -> str:
         collection_name: str = kwargs.get("collection_name", "default")
+        collection_name = self._sanitize_collection_name(collection_name)
         entrada = self.pre_processar(entrada)
 
         try:

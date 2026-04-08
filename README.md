@@ -5,15 +5,17 @@
 
 # 🤖 IA Local
 
-Sistema completo de Inteligência Artificial que roda **100% localmente** na sua máquina, sem depender de APIs externas ou cloud. Combine chat geral, especialista em documentos (RAG) e conversação por voz em uma única aplicação.
+Sistema completo de Inteligência Artificial que roda **100% localmente** na sua máquina, sem depender de APIs externas ou cloud. Combine chat geral, especialista em documentos (RAG), conversação por voz e **memória persistente com aprendizado automático** em uma única aplicação.
 
 ---
 
 ## 🧠 O que é este projeto
 
-O **IA Local** é uma aplicação modular em Python que integra modelos de linguagem (LLMs) rodando localmente via [Ollama](https://ollama.ai) com funcionalidades de chat, análise de documentos e voz. Toda a inferência acontece na sua máquina — seus dados nunca saem do seu computador.
+O **IA Local** é uma aplicação modular em Python que integra modelos de linguagem (LLMs) rodando localmente via [Ollama](https://ollama.ai) com funcionalidades de chat, análise de documentos, voz e **memória persistente**. Toda a inferência acontece na sua máquina — seus dados nunca saem do seu computador.
 
-A arquitetura é baseada em módulos independentes (Chat, RAG, Voz) que compartilham serviços comuns (LLM, Embeddings, VectorStore). Um roteador central direciona as entradas ao módulo ativo, permitindo trocar de modo a qualquer momento.
+A arquitetura é baseada em módulos independentes (Chat, RAG, Voz, Memória) que compartilham serviços comuns (LLM, Embeddings, VectorStore, MemoryService). Um roteador central direciona as entradas ao módulo ativo, permitindo trocar de modo a qualquer momento.
+
+A IA **aprende automaticamente** a cada conversa: extrai fatos sobre você, seus interesses, preferências e temas recorrentes, usando essas informações para personalizar respostas futuras. Quanto mais você usa, mais inteligente ela fica.
 
 O projeto oferece três formas de interação: uma CLI interativa com menu, uma API REST com FastAPI, e uma interface web moderna em dark theme. Tudo funciona localmente sem necessidade de internet após a instalação inicial.
 
@@ -51,6 +53,11 @@ O projeto oferece três formas de interação: uma CLI interativa com menu, uma 
        ┌──────────────┐
        │  Ollama API  │
        │ (localhost)   │
+       └──────────────┘
+              │
+       ┌──────┴───────┐
+       │ MemoryService│◄── LearningEngine
+       │ (brain.json) │    (auto-extração)
        └──────────────┘
 ```
 
@@ -201,6 +208,64 @@ O modo RAG (Retrieval-Augmented Generation) permite que a IA responda perguntas 
 
 ---
 
+## 🧠 Memória Persistente e Aprendizado Automático
+
+A IA Local possui um sistema de memória que permite que ela **aprenda e evolua** com o uso contínuo. Todas as informações ficam armazenadas localmente em `data/memory/brain.json`.
+
+### Como funciona
+
+1. **Extração automática** — A cada 5 mensagens (configurável), o LLM analisa a conversa e extrai:
+   - **Fatos** sobre o usuário (nome, profissão, interesses)
+   - **Preferências** de comunicação (estilo, idioma, nível técnico)
+   - **Tópicos** discutidos com frequência
+   - **Resumos** de conversas anteriores
+
+2. **Injeção de contexto** — Ao iniciar cada conversa, as memórias relevantes são injetadas no system prompt, fazendo a IA "lembrar" de interações passadas
+
+3. **Perfil progressivo** — O perfil do usuário é construído ao longo do tempo, personalizando as respostas cada vez mais
+
+### Via Interface Web
+- Na sidebar, a seção **🧠 Memória** mostra contadores de fatos, resumos e tópicos
+- Clique em **"Ver detalhes"** para visualizar e gerenciar toda a memória
+- Use **"⚡ Aprender agora"** para forçar o aprendizado da conversa atual
+
+### Via API REST
+
+```bash
+# Ver estatísticas da memória
+curl http://localhost:8000/memory/stats
+
+# Listar fatos aprendidos
+curl http://localhost:8000/memory/facts
+
+# Adicionar fato manualmente
+curl -X POST http://localhost:8000/memory/facts \
+  -H "Content-Type: application/json" \
+  -d '{"content": "O usuário é desenvolvedor Python", "category": "profissão"}'
+
+# Ver perfil do usuário
+curl http://localhost:8000/memory/profile
+
+# Forçar aprendizado de uma sessão
+curl -X POST http://localhost:8000/memory/learn \
+  -H "Content-Type: application/json" \
+  -d '{"session_id": "minha-sessao"}'
+
+# Limpar toda a memória
+curl -X DELETE http://localhost:8000/memory/all
+```
+
+### O que a IA aprende automaticamente
+| Tipo | Exemplo | Uso |
+|---|---|---|
+| Nome | "Meu nome é Thiago" | Chamar pelo nome |
+| Interesses | Conversas sobre Python, IA | Contextualizar respostas |
+| Preferências | "Prefiro respostas curtas" | Adaptar estilo |
+| Tópicos | Programação, machine learning | Priorizar assuntos |
+| Resumos | "Conversa sobre deploy Docker" | Continuidade entre sessões |
+
+---
+
 ## 🔧 Configuração Avançada (.env)
 
 | Variável | Padrão | Opções | Impacto |
@@ -218,6 +283,11 @@ O modo RAG (Retrieval-Augmented Generation) permite que a IA responda perguntas 
 | `TTS_RATE` | `160` | `100`–`250` | Velocidade da fala |
 | `API_HOST` | `0.0.0.0` | `127.0.0.1` | Acesso à API (local vs rede) |
 | `API_PORT` | `8000` | Qualquer porta livre | Porta da API |
+| `MEMORY_ENABLED` | `true` | `true`, `false` | Ativar/desativar memória |
+| `MEMORY_PATH` | `./data/memory` | Qualquer caminho local | Local do arquivo de memória |
+| `MEMORY_AUTO_LEARN` | `true` | `true`, `false` | Aprendizado automático |
+| `MEMORY_LEARN_INTERVAL` | `5` | `3`–`20` | Mensagens entre cada aprendizado |
+| `MEMORY_MAX_CONTEXT` | `10` | `5`–`20` | Fatos injetados no prompt |
 
 ---
 
@@ -291,6 +361,7 @@ Depois registre no `router.py` e crie a rota em `api/routes/`.
 | Fase | Funcionalidade | Status |
 |---|---|---|
 | 1 | Chat geral + RAG + Voz | ✅ Incluído |
+| 1 | Memória persistente + Aprendizado automático | ✅ Incluído |
 | 2 | Busca na web (DuckDuckGo) | 🔜 Planejado |
 | 2 | Análise de imagens (LLaVA) | 🔜 Planejado |
 | 3 | Agentes autônomos (LangGraph) | 🔜 Futuro |
@@ -329,7 +400,8 @@ ia-local/
 │   │   ├── base_module.py      # Classe abstrata base
 │   │   ├── chat.py             # Módulo de chat geral
 │   │   ├── rag.py              # Módulo RAG (documentos)
-│   │   └── voice.py            # Módulo de voz (Whisper + TTS)
+│   │   ├── voice.py            # Módulo de voz (Whisper + TTS)
+│   │   └── memory.py           # Motor de aprendizado automático
 │   ├── api/
 │   │   ├── __init__.py         # Exporta app FastAPI
 │   │   ├── server.py           # Configuração FastAPI + CORS
@@ -337,12 +409,14 @@ ia-local/
 │   │       ├── __init__.py
 │   │       ├── chat.py         # Rotas /chat/*
 │   │       ├── rag.py          # Rotas /rag/*
-│   │       └── voice.py        # Rotas /voice/*
+│   │       ├── voice.py        # Rotas /voice/*
+│   │       └── memory.py       # Rotas /memory/*
 │   ├── services/
 │   │   ├── __init__.py         # Exporta serviços
 │   │   ├── llm_service.py      # Comunicação com Ollama (chat/generate)
 │   │   ├── embeddings.py       # Geração de embeddings
-│   │   └── vectorstore.py      # Gerenciamento ChromaDB
+│   │   ├── vectorstore.py      # Gerenciamento ChromaDB
+│   │   └── memory.py           # Memória persistente (brain.json)
 │   └── utils/
 │       ├── __init__.py         # Exporta utilitários
 │       ├── file_handler.py     # Carregamento de PDF/TXT
@@ -351,7 +425,8 @@ ia-local/
 ├── data/
 │   ├── docs/.gitkeep           # Documentos para o RAG
 │   ├── vectordb/.gitkeep       # Banco vetorial ChromaDB
-│   └── audio/.gitkeep          # Arquivos de áudio
+│   ├── audio/.gitkeep          # Arquivos de áudio
+│   └── memory/brain.json       # Memória persistente da IA
 ├── models/
 │   └── .gitkeep                # Modelos locais (Whisper cache)
 ├── tests/

@@ -7,11 +7,16 @@ from app.modules.chat import ChatModule
 
 @pytest.fixture
 def chat_module():
-    with patch("app.modules.chat.LLMService") as MockLLM:
-        instance = MockLLM.return_value
-        instance.chat.return_value = "Resposta simulada do LLM"
-        module = ChatModule()
-        yield module
+    with patch("app.modules.chat.settings") as mock_settings:
+        mock_settings.MEMORY_ENABLED = False
+        mock_settings.MEMORY_AUTO_LEARN = False
+        mock_settings.MEMORY_MAX_CONTEXT = 10
+        mock_settings.MEMORY_LEARN_INTERVAL = 5
+        with patch("app.modules.chat.LLMService") as MockLLM:
+            instance = MockLLM.return_value
+            instance.chat.return_value = "Resposta simulada do LLM"
+            module = ChatModule()
+            yield module
 
 
 def test_processar_retorna_resposta(chat_module: ChatModule):

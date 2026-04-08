@@ -93,7 +93,8 @@ def iniciar_api() -> None:
         host=settings.API_HOST,
         port=settings.API_PORT,
         reload=True,
-        reload_excludes=["data/*", "models/*", "*.wav", "*.mp3"],
+        reload_includes=["app/**/*.py"],
+        reload_excludes=["data/**", "models/**", "*.wav", "*.mp3", "*.json"],
     )
 
 

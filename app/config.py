@@ -17,6 +17,13 @@ class Settings(BaseSettings):
     API_HOST: str = "0.0.0.0"
     API_PORT: int = 8000
 
+    # Memória e Aprendizado
+    MEMORY_ENABLED: bool = True
+    MEMORY_PATH: str = "./data/memory"
+    MEMORY_AUTO_LEARN: bool = True
+    MEMORY_LEARN_INTERVAL: int = 5
+    MEMORY_MAX_CONTEXT: int = 10
+
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8"}
 
     def is_ollama_available(self) -> bool:
